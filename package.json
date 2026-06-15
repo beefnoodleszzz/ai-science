@@ -21,7 +21,7 @@
   "devDependencies": {
     "@types/node": "^25.9.3",
     "turbo": "^2.0.4",
-    "typescript": "^5.4.5",
+    "typescript": "^6.0.3",
     "vitest": "^1.6.0"
   },
   "packageManager": "pnpm@10.31.0",
