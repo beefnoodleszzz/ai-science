@@ -8,7 +8,8 @@
     "dev": "tsc -w"
   },
   "dependencies": {
-    "@studio/core": "workspace:*"
+    "@studio/core": "workspace:*",
+    "@studio/media": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.4.5"

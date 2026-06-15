@@ -156,3 +156,5 @@ export function getAudioDuration(ffmpegPath: string, audioPath: string): Promise
     proc.on("error", (err) => reject(err));
   });
 }
+export * from "./normalize";
+

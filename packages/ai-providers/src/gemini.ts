@@ -1,4 +1,5 @@
 import { LLMProvider } from "./index";
+import { executeProvider } from "./execute-provider";
 
 export class GeminiLLMProvider implements LLMProvider {
   name = "gemini-llm";
@@ -17,32 +18,40 @@ export class GeminiLLMProvider implements LLMProvider {
       throw new Error("Gemini API Key is not configured.");
     }
 
-    const url = `${this.baseUrl}/models/${this.model}:generateContent?key=${this.apiKey}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt }
-            ]
-          }
-        ],
-        generationConfig: {
-          temperature: 0.7,
+    return executeProvider(
+      "gemini-llm-text",
+      { prompt, model: this.model, baseUrl: this.baseUrl },
+      async (signal) => {
+        const url = `${this.baseUrl}/models/${this.model}:generateContent?key=${this.apiKey}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt }
+                ]
+              }
+            ],
+            generationConfig: {
+              temperature: 0.7,
+            }
+          }),
+          signal,
+        });
+
+        if (!res.ok) {
+          const err = await res.text();
+          throw new Error(`Gemini API failed: ${res.statusText}. Details: ${err}`);
         }
-      }),
-    });
 
-    if (!res.ok) {
-      const err = await res.text();
-      throw new Error(`Gemini API failed: ${res.statusText}. Details: ${err}`);
-    }
-
-    const data = await res.json() as any;
-    return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        const data = await res.json() as any;
+        return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      }
+    );
   }
 }
+

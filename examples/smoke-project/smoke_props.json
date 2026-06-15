@@ -1,0 +1,29 @@
+{
+  "scenes": [
+    {
+      "id": "scene_smoke",
+      "segmentId": "smoke",
+      "order": 1,
+      "startTime": 0,
+      "endTime": 3,
+      "visualType": "hook_card",
+      "templateId": "hook_big_text_v1",
+      "layoutConfig": {
+        "title": "Smoke Test Video",
+        "subtitle": "CI verification successful",
+        "theme": "dark_tech"
+      }
+    }
+  ],
+  "subtitles": [
+    {
+      "id": "smoke_cue",
+      "start": 0,
+      "end": 3,
+      "text": "这是一个CI渲染冒烟测试。",
+      "highlightedWords": ["冒烟测试"]
+    }
+  ],
+  "voiceAudioPath": "",
+  "bgmAudioPath": ""
+}

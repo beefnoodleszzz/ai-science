@@ -10,7 +10,7 @@
 确保您的本地开发环境已经安装了以下工具：
 *   **Node.js**: >= 18.0.0 (推荐 v20.x 或 v22.x LTS)
 *   **pnpm**: >= 10.x
-*   **FFmpeg**: 确保系统 `PATH` 路径下有 `ffmpeg` 命令以支持音视频转码及裁剪。
+*   **FFmpeg / ffprobe**: 确保系统 `PATH` 路径下有 `ffmpeg` 和 `ffprobe` 命令以支持音视频转码、裁剪及元数据校验。
 
 ### 2. 安装依赖
 在项目根目录下执行：
@@ -30,6 +30,16 @@ pnpm build
 pnpm dev
 ```
 
+### 5. 运行测试
+*   运行单元测试 suite (Vitest):
+    ```bash
+    pnpm test:unit
+    ```
+*   执行 3 秒样片渲染冒烟测试 (Remotion + ffprobe):
+    ```bash
+    pnpm render:smoke
+    ```
+
 ---
 
 ## 📦 Monorepo 模块划分
@@ -40,46 +50,38 @@ pnpm dev
 ai-science-video-studio/
 ├── apps/
 │   ├── desktop/                 # Electron 桌面客户端 (加载 React + Vite 页面)
-│   └── local-api/               # Fastify 本地 API 微服务 (运行 SQLite DB)
+│   ├── local-api/               # Fastify 本地 API 微服务 (运行 SQLite DB)
+│   └── remotion-renderer/       # Remotion 视频模板与渲染核心应用
 ├── packages/
-│   ├── core/                    # 状态机定义、核心业务类型和数据规则
+│   ├── core/                    # 状态机定义、核心业务类型、错误包络及脱敏过滤
 │   ├── db/                      # SQLite Schema 与 Drizzle ORM 数据访问层 (DAO)
 │   ├── file-store/              # 工作区目录自动生成、资产拷贝与 SHA-256 哈希计算
-│   └── recorder/                # FFmpeg 视频裁剪与录像辅助工具
+│   ├── ai-providers/            # LLM/TTS 提供商集成，具备自动重试、熔断与请求级缓存
+│   ├── recorder/                # 录屏源检索 (desktopCapturer) 及视频裁剪辅助工具
+│   ├── audio/                   # 响度标准化 (双遍 loudnorm)、音量缩放与 BGM ducking 混合
+│   ├── media/                   # 基于 ffprobe 的视频/音频元数据验证和合规性校验
+│   ├── logging/                 # 结构化 JSON 日志器 (内置 API Key 脱敏)
+│   └── templates/               # Remotion 科普视频的 React 模版组件库
 └── workspace/                   # 用户本地默认视频生成工作区
-    └── projects/                # 各视频项目的独立资源包 (包含 scripts/、audio/、renders/ 等)
 ```
+
+---
+
+## 🛡️ 安全与稳定性保障
+
+1.  **Electron 安全边界**：
+    *   主窗口开启 `contextIsolation` 与 `sandbox`，禁用 Node Integration 以防止渲染器进程越权。
+    *   Preload 只公开白名单 API façade，主进程对所有 IPC 消息进行 `event.senderFrame` 来源检验。
+2.  **非阻塞与有界并发**：
+    *   主进程完全改用异步 API，高并发的 CPU 长时间任务通过基于 CPU 核心和总内存大小计算的限流渲染队列 (`renderQueue`) 进行排队。
+3.  **API 密钥安全存储 (safeStorage)**：
+    *   API 密钥使用系统底层钥匙串加密 (`safeStorage`) 保存于本地 `userData/secrets.json`，并由 Electron 主进程在启动时解密、注入到 Fastify 后端子进程的环境变量中，不泄露在磁盘明文或公共日志中。
+4.  **音量与媒体质量校验**：
+    *   口播旁白自动经过双遍 `loudnorm` (-16 LUFS, LRA 11) 规范化处理；渲染视频导出后，自动调用 `ffprobe` 核查音轨存在性、有效分辨率及音视频流健康度，确保 100% 可分发状态。
 
 ---
 
 ## 🛠️ 数据持久化与数据库设计
 
-本系统使用 SQLite 作为本地轻量化存储，通过 Drizzle ORM 管理 Schema。在本地 Fastify 服务器启动时，会**自动运行数据库迁移 (Migration)** 并创建/更新数据表。
-
-数据库主要包含以下表结构：
-*   `projects`: 存储视频项目基础信息、流转状态和保存路径。
-*   `scripts` / `script_segments`: 结构化口播脚本及其视觉分段信息。
-*   `storyboards` / `storyboard_scenes`: 分镜和 Remotion 模版绑定配置。
-*   `assets`: 导入的录屏、配音、图片和 BGM 素材资产。
-*   `qa_reports`: 用于自动检查与人工质检的 QA 校验记录。
-
----
-
-## 🔌 API 接口概览
-
-Fastify 本地微服务默认启动在 `http://127.0.0.1:3001`，为 Electron 客户端提供数据接口：
-*   `GET /projects`: 获取所有项目列表
-*   `POST /projects`: 创建一个新视频项目 (自动在 workspace 中创建结构化子目录)
-*   `GET /projects/:id`: 获取单个项目详情 (包含关联脚本、素材、分镜等)
-*   `POST /projects/:id/status`: 根据 `@studio/core` 状态机流转项目状态
-*   `POST /projects/:id/scripts`: 创建/保存一版结构化脚本
-*   `POST /projects/:id/assets/import`: 导入本地素材 (计算哈希、自动复制到工作区并建立 DB 索引)
-
----
-
-## 🛡️ 错误处理与稳定性保障
-
-1.  **数据库 WAL 模式**：启用 Write-Ahead Logging 提高并发读取性能。
-2.  **Strict Type Check**：全系统严格执行 TypeScript 编译检查，保证开发质量。
-3.  **状态机保护**：使用 `@studio/core` 的 `canTransition` 对状态流转进行前置逻辑拦截，防止状态异常。
-4.  **文件散列管理**：导入素材时使用 SHA-256 生成唯一指纹防止重名覆盖。
+本系统使用 SQLite 作为本地轻量化存储，在本地 Fastify 服务器启动时，会**自动运行数据库迁移 (Migration)** 并创建/更新数据表。
+数据库主要包含 `projects`, `scripts`, `script_segments`, `storyboards`, `storyboard_scenes`, `assets`, `qa_reports`, `publish_packages`, `provider_configs`, `cost_logs` 等表结构，并在外键上建立对应索引以加速关联查询。

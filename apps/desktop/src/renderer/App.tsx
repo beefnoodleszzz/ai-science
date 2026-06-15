@@ -131,7 +131,8 @@ export default function App() {
     subtitlePerfect: false,
     voiceToneFit: false,
     bgmDuckingSmooth: false,
-    evidenceSynced: false
+    evidenceSynced: false,
+    humanReviewPassed: false
   });
 
   // Global Dashboard Metrics State
@@ -563,8 +564,10 @@ export default function App() {
     if (!selectedProject) return;
     setLoadingAction("create_publish_package");
 
-    const completedRender = projectRenders.find(r => r.status === "completed" && r.renderType === "preview");
-    const videoPath = completedRender?.outputPath || `renders/preview.mp4`;
+    const completedRender =
+      projectRenders.find(r => r.status === "completed" && r.renderType === "export") ||
+      projectRenders.find(r => r.status === "completed" && r.renderType === "preview");
+    const videoPath = completedRender?.outputPath || `renders/final.mp4`;
 
     try {
       const titleOptions = publishTitleInput.split("\n").map(t => t.trim()).filter(Boolean);
@@ -577,6 +580,7 @@ export default function App() {
           platform: publishPlatform,
           videoPath,
           coverPath: "renders/cover.jpg",
+          coverOptions: ["covers/cover-a.png", "covers/cover-b.png"],
           titleOptions,
           description: publishDescription,
           tags,
@@ -593,7 +597,8 @@ export default function App() {
           subtitlePerfect: false,
           voiceToneFit: false,
           bgmDuckingSmooth: false,
-          evidenceSynced: false
+          evidenceSynced: false,
+          humanReviewPassed: false
         });
         loadProjectDetails(selectedProject.id);
         fetchProjects();
@@ -1393,6 +1398,14 @@ export default function App() {
                                   onChange={(e) => setPublishChecklist({ ...publishChecklist, evidenceSynced: e.target.checked })}
                                 />
                                 <span>视频画面中事实证据链展示时间与口播完美对齐</span>
+                              </label>
+                              <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.75rem", cursor: "pointer" }}>
+                                <input
+                                  type="checkbox"
+                                  checked={publishChecklist.humanReviewPassed}
+                                  onChange={(e) => setPublishChecklist({ ...publishChecklist, humanReviewPassed: e.target.checked })}
+                                />
+                                <span>人工审核已通过，确认可以生成最终发布包</span>
                               </label>
                             </div>
                           </div>

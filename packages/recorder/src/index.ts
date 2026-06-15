@@ -63,3 +63,5 @@ export async function isFfmpegAvailable(ffmpegPath?: string): Promise<boolean> {
     });
   });
 }
+
+export * from "./desktop-capture";

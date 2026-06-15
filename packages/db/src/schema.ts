@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, index } from "drizzle-orm/sqlite-core";
 
 export const projects = sqliteTable("projects", {
   id: text("id").primaryKey(),
@@ -23,7 +23,23 @@ export const sources = sqliteTable("sources", {
   summary: text("summary"),
   credibilityLevel: text("credibility_level"),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => ({
+  projectIdIdx: index("sources_project_id_idx").on(table.projectId),
+}));
+
+export const factCards = sqliteTable("fact_cards", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id").notNull(),
+  claim: text("claim").notNull(),
+  sourceIds: text("source_ids").notNull(),
+  evidenceType: text("evidence_type").notNull(),
+  confidence: text("confidence").notNull(),
+  canShowOnVideo: integer("can_show_on_video", { mode: "boolean" }).default(true),
+  displayText: text("display_text").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (table) => ({
+  projectIdIdx: index("fact_cards_project_id_idx").on(table.projectId),
+}));
 
 export const scripts = sqliteTable("scripts", {
   id: text("id").primaryKey(),
@@ -37,7 +53,9 @@ export const scripts = sqliteTable("scripts", {
   estimatedDuration: integer("estimated_duration"),
   reviewStatus: text("review_status").notNull(),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => ({
+  projectIdIdx: index("scripts_project_id_idx").on(table.projectId),
+}));
 
 export const scriptSegments = sqliteTable("script_segments", {
   id: text("id").primaryKey(),
@@ -53,7 +71,10 @@ export const scriptSegments = sqliteTable("script_segments", {
   estimatedSeconds: integer("estimated_seconds"),
   emphasisWords: text("emphasis_words"), // JSON array string
   emotion: text("emotion"),
-});
+}, (table) => ({
+  scriptIdIdx: index("script_segments_script_id_idx").on(table.scriptId),
+  projectIdIdx: index("script_segments_project_id_idx").on(table.projectId),
+}));
 
 export const storyboards = sqliteTable("storyboards", {
   id: text("id").primaryKey(),
@@ -62,7 +83,10 @@ export const storyboards = sqliteTable("storyboards", {
   version: integer("version").notNull(),
   status: text("status").notNull(),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => ({
+  projectIdIdx: index("storyboards_project_id_idx").on(table.projectId),
+  scriptIdIdx: index("storyboards_script_id_idx").on(table.scriptId),
+}));
 
 export const storyboardScenes = sqliteTable("storyboard_scenes", {
   id: text("id").primaryKey(),
@@ -77,7 +101,11 @@ export const storyboardScenes = sqliteTable("storyboard_scenes", {
   assetIds: text("asset_ids"), // JSON array string
   layoutConfig: text("layout_config"), // JSON configuration string
   motionConfig: text("motion_config"), // JSON configuration string
-});
+}, (table) => ({
+  storyboardIdIdx: index("storyboard_scenes_storyboard_id_idx").on(table.storyboardId),
+  projectIdIdx: index("storyboard_scenes_project_id_idx").on(table.projectId),
+  segmentIdIdx: index("storyboard_scenes_segment_id_idx").on(table.segmentId),
+}));
 
 export const assets = sqliteTable("assets", {
   id: text("id").primaryKey(),
@@ -92,7 +120,10 @@ export const assets = sqliteTable("assets", {
   metadata: text("metadata"), // JSON configuration string
   licenseStatus: text("license_status"),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => ({
+  projectIdIdx: index("assets_project_id_idx").on(table.projectId),
+  hashIdx: index("assets_hash_idx").on(table.hash),
+}));
 
 export const renderJobs = sqliteTable("render_jobs", {
   id: text("id").primaryKey(),
@@ -105,7 +136,9 @@ export const renderJobs = sqliteTable("render_jobs", {
   startedAt: text("started_at"),
   finishedAt: text("finished_at"),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => ({
+  projectIdIdx: index("render_jobs_project_id_idx").on(table.projectId),
+}));
 
 export const qaReports = sqliteTable("qa_reports", {
   id: text("id").primaryKey(),
@@ -115,7 +148,10 @@ export const qaReports = sqliteTable("qa_reports", {
   checksJson: text("checks_json").notNull(), // JSON array string
   reviewerNote: text("reviewer_note"),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => ({
+  projectIdIdx: index("qa_reports_project_id_idx").on(table.projectId),
+  renderJobIdIdx: index("qa_reports_render_job_id_idx").on(table.renderJobId),
+}));
 
 export const publishPackages = sqliteTable("publish_packages", {
   id: text("id").primaryKey(),
@@ -128,7 +164,9 @@ export const publishPackages = sqliteTable("publish_packages", {
   tags: text("tags"), // JSON array string
   checklistJson: text("checklist_json"), // JSON checklist string
   exportedAt: text("exported_at").notNull(),
-});
+}, (table) => ({
+  projectIdIdx: index("publish_packages_project_id_idx").on(table.projectId),
+}));
 
 export const providerConfigs = sqliteTable("provider_configs", {
   id: text("id").primaryKey(),
@@ -149,4 +187,6 @@ export const costLogs = sqliteTable("cost_logs", {
   outputUnits: real("output_units"),
   estimatedCost: real("estimated_cost"),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => ({
+  projectIdIdx: index("cost_logs_project_id_idx").on(table.projectId),
+}));

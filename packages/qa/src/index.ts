@@ -1,5 +1,7 @@
 import { Project, Script, Asset, QACheck } from "@studio/core";
 
+const STRONG_CLAIM_WORDS = ["第一", "最强", "完全免费", "永久免费", "唯一", "必火", "吊打", "100%"];
+
 /**
  * Runs automated QA checklist on a project's script and asset bundle.
  */
@@ -108,6 +110,50 @@ export function runAutoQA(
     });
   }
 
+  const evidenceSegmentsWithoutSources =
+    script.segments?.filter((s) => (s.evidenceRequired || s.role === "evidence" || s.role === "demo") && (!s.sourceIds || s.sourceIds.length === 0)) || [];
+  if (evidenceSegmentsWithoutSources.length > 0) {
+    checks.push({
+      name: "来源绑定检查",
+      category: "compliance",
+      status: "fail",
+      message: `检测到 ${evidenceSegmentsWithoutSources.length} 个实证片段没有绑定来源或实测证据。`,
+      autoFixAvailable: false,
+    });
+  } else {
+    checks.push({
+      name: "来源绑定检查",
+      category: "compliance",
+      status: "pass",
+      message: "所有实证片段均已绑定来源或实测证据。",
+      autoFixAvailable: false,
+    });
+  }
+
+  const unsupportedStrongClaims =
+    script.segments?.filter((s) => {
+      const text = `${s.voiceText || ""}${s.subtitleText || ""}`;
+      return STRONG_CLAIM_WORDS.some((word) => text.includes(word)) && (!s.sourceIds || s.sourceIds.length === 0);
+    }) || [];
+
+  if (unsupportedStrongClaims.length > 0) {
+    checks.push({
+      name: "强断言事实风险",
+      category: "compliance",
+      status: "fail",
+      message: `检测到 ${unsupportedStrongClaims.length} 处“第一/最强/完全免费”等强断言缺少来源绑定。`,
+      autoFixAvailable: false,
+    });
+  } else {
+    checks.push({
+      name: "强断言事实风险",
+      category: "compliance",
+      status: "pass",
+      message: "未发现无来源强断言。",
+      autoFixAvailable: false,
+    });
+  }
+
   // 5. Subtitle Text length check
   let tooLongSubtitles = 0;
   script.segments?.forEach((s) => {
@@ -156,3 +202,43 @@ export function runAutoQA(
 
   return checks;
 }
+
+export interface PublishReadinessInput {
+  projectStatus: string;
+  titleOptions: string[];
+  coverOptions: string[];
+  checklist?: {
+    humanReviewPassed?: boolean;
+    [key: string]: unknown;
+  };
+}
+
+export interface PublishReadinessResult {
+  passed: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export function validatePublishReadiness(input: PublishReadinessInput): PublishReadinessResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (input.projectStatus !== "qa_passed" && input.projectStatus !== "exported") {
+    errors.push("项目必须先通过人工审核，状态应为 qa_passed 或 exported。");
+  }
+
+  if (!input.checklist?.humanReviewPassed) {
+    errors.push("发布前清单必须确认 humanReviewPassed。");
+  }
+
+  if (input.titleOptions.length < 2) {
+    errors.push("发布包必须包含至少 2 个标题备选。");
+  }
+
+  if (input.coverOptions.length < 2) {
+    errors.push("发布包必须包含至少 2 个封面备选。");
+  }
+
+  return { passed: errors.length === 0, errors, warnings };
+}
+export * from "./publish-check";

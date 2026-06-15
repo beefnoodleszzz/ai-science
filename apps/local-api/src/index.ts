@@ -4,19 +4,19 @@ import * as path from "path";
 import * as fs from "fs/promises";
 import * as crypto from "crypto";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import { getDb, projects, scripts, scriptSegments, assets, storyboards, storyboardScenes, renderJobs, qaReports, sources, publishPackages, costLogs } from "@studio/db";
+import { getDb, projects, scripts, scriptSegments, assets, storyboards, storyboardScenes, renderJobs, qaReports, sources, factCards, publishPackages, costLogs } from "@studio/db";
 import { createProjectWorkspace, importAssetToProject } from "@studio/file-store";
 import { canTransition } from "@studio/core";
 import type { ProjectStatus, ContentType, PlatformTarget } from "@studio/core";
 import { eq, desc, and } from "drizzle-orm";
 
 // AI and rendering package imports
-import { MockLLMProvider, MockTTSProvider, OpenAILLMProvider, OpenAITTSProvider } from "@studio/ai-providers";
+import { MockLLMProvider, MockTTSProvider, OpenAILLMProvider, OpenAITTSProvider, GeminiLLMProvider } from "@studio/ai-providers";
 import { generateScript, generateStoryboard } from "@studio/content-engine";
 import { splitTextToCues, generateSrt, generateAss } from "@studio/subtitle";
-import { generateTTSForSegments, concatAudioFiles, getAudioDuration } from "@studio/audio";
-import { runAutoQA } from "@studio/qa";
-import { renderRemotionVideo } from "@studio/render-core";
+import { generateTTSForSegments, concatAudioFiles, getAudioDuration, normalizeSpeech } from "@studio/audio";
+import { runAutoQA, runPublishQA, validatePublishReadiness } from "@studio/qa";
+import { renderRemotionVideo, renderQueue } from "@studio/render-core";
 
 const PORT = 3001;
 const WORKSPACE_ROOT = path.resolve(__dirname, "../../../workspace");
@@ -27,19 +27,160 @@ const app = fastify({ logger: true });
 // Declare DB client globally in api
 let db: ReturnType<typeof getDb>;
 
+type RenderKind = "preview" | "export";
+
 // Helper to select providers based on request configs
 function getLLM(apiKey?: string, model?: string) {
-  if (apiKey) {
-    return new OpenAILLMProvider(apiKey, model || "gpt-4o-mini");
+  const key = apiKey || process.env.OPENAI_API_KEY;
+  if (key) {
+    return new OpenAILLMProvider(key, model || "gpt-4o-mini");
+  }
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (geminiKey) {
+    return new GeminiLLMProvider(geminiKey, model || "gemini-1.5-flash");
   }
   return new MockLLMProvider();
 }
 
 function getTTS(apiKey?: string) {
-  if (apiKey) {
-    return new OpenAITTSProvider(apiKey);
+  const key = apiKey || process.env.OPENAI_API_KEY;
+  if (key) {
+    return new OpenAITTSProvider(key);
   }
   return new MockTTSProvider();
+}
+
+async function enqueueProjectRender(projectId: string, kind: RenderKind) {
+  const proj = db.select().from(projects).where(eq(projects.id, projectId)).get();
+  if (!proj) {
+    return { statusCode: 404, body: { error: "Project not found" } };
+  }
+
+  const activeScript = db
+    .select()
+    .from(scripts)
+    .where(eq(scripts.projectId, projectId))
+    .orderBy(desc(scripts.version))
+    .get();
+
+  const storyboard = db
+    .select()
+    .from(storyboards)
+    .where(eq(storyboards.projectId, projectId))
+    .orderBy(desc(storyboards.version))
+    .get();
+
+  if (!activeScript || !storyboard) {
+    return { statusCode: 400, body: { error: "Script and Storyboard must exist before rendering" } };
+  }
+
+  let subtitles: any[] = [];
+  try {
+    const subContent = await fs.readFile(path.join(proj.workspacePath, "subtitles", "subtitle.json"), "utf8");
+    subtitles = JSON.parse(subContent);
+  } catch {
+    subtitles = [];
+  }
+
+  const scenesList = db
+    .select()
+    .from(storyboardScenes)
+    .where(eq(storyboardScenes.storyboardId, storyboard.id))
+    .orderBy(storyboardScenes.sceneOrder)
+    .all();
+
+  const voiceAsset = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.type, "voice")))
+    .get();
+
+  const voiceAssetPath = voiceAsset ? path.join(proj.workspacePath, voiceAsset.filePath) : "";
+
+  const bgmAsset = db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), eq(assets.type, "bgm")))
+    .get();
+  const bgmAssetPath = bgmAsset ? path.join(proj.workspacePath, bgmAsset.filePath) : "";
+
+  const remotionProps = {
+    voiceAudioPath: voiceAssetPath,
+    bgmAudioPath: bgmAssetPath,
+    subtitles,
+    scenes: scenesList.map((s) => ({
+      id: s.id,
+      segmentId: s.segmentId,
+      order: s.sceneOrder,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      visualType: s.visualType,
+      templateId: s.templateId,
+      layoutConfig: JSON.parse(s.layoutConfig || "{}"),
+    })),
+  };
+
+  const propsPath = path.join(proj.workspacePath, "storyboard", "remotion_props.json");
+  await fs.writeFile(propsPath, JSON.stringify(remotionProps, null, 2), "utf8");
+
+  const renderId = crypto.randomUUID();
+  const fileName = kind === "export" ? "final.mp4" : "preview.mp4";
+  const outputVideoPath = path.join(proj.workspacePath, "renders", fileName);
+  const entryPoint = path.resolve(__dirname, "../../remotion-renderer/src/index.ts");
+
+  db.insert(renderJobs)
+    .values({
+      id: renderId,
+      projectId,
+      status: "queued",
+      renderType: kind,
+      progress: 0,
+      outputPath: path.relative(proj.workspacePath, outputVideoPath),
+      createdAt: new Date().toISOString(),
+    })
+    .run();
+
+  app.log.info(`Enqueuing ${kind} Remotion CLI render job...`);
+  renderQueue.enqueue({
+    id: renderId,
+    projectId,
+    kind,
+    run: async () => {
+      db.update(renderJobs)
+        .set({ status: "rendering_video", startedAt: new Date().toISOString() })
+        .where(eq(renderJobs.id, renderId))
+        .run();
+
+      await renderRemotionVideo(
+        entryPoint,
+        "ScienceVideo",
+        propsPath,
+        outputVideoPath,
+        (progress: number) => {
+          db.update(renderJobs)
+            .set({
+              progress,
+              status: progress === 100 ? "completed" : "rendering_video",
+              finishedAt: progress === 100 ? new Date().toISOString() : undefined,
+            })
+            .where(eq(renderJobs.id, renderId))
+            .run();
+        }
+      );
+
+      db.update(projects)
+        .set({ status: kind === "export" ? "exported" : "rendered", updatedAt: new Date().toISOString() })
+        .where(eq(projects.id, projectId))
+        .run();
+    }
+  }).catch((err: Error) => {
+    db.update(renderJobs)
+      .set({ status: "failed", errorMessage: err.message, finishedAt: new Date().toISOString() })
+      .where(eq(renderJobs.id, renderId))
+      .run();
+  });
+
+  return { statusCode: 200, body: { renderJobId: renderId, status: "queued", renderType: kind, outputPath: path.relative(proj.workspacePath, outputVideoPath) } };
 }
 
 async function bootstrap() {
@@ -49,9 +190,19 @@ async function bootstrap() {
   // Initialize DB connection
   db = getDb(DB_PATH);
 
-  // Run migrations
+  // Run migrations with automatic pre-migration backup
   try {
     const migrationsFolder = path.resolve(__dirname, "../../../packages/db/migrations");
+    
+    try {
+      await fs.access(DB_PATH);
+      const backupPath = `${DB_PATH}.bak`;
+      app.log.info(`Backing up database to ${backupPath}...`);
+      await fs.copyFile(DB_PATH, backupPath);
+    } catch {
+      app.log.info("No database file found to backup, skipping.");
+    }
+
     app.log.info(`Running migrations from: ${migrationsFolder}`);
     migrate(db, { migrationsFolder });
     app.log.info("Migrations completed successfully!");
@@ -646,13 +797,17 @@ async function bootstrap() {
         currentStartTime += duration;
       }
 
-      // Step 4: Merge audio files to mixed/voice_merged.aac
+      // Step 4: Merge audio files to mixed/voice_merged.aac and normalize loudness
       const mixedDir = path.join(proj.workspacePath, "audio", "mixed");
       await fs.mkdir(mixedDir, { recursive: true });
       const mergedVoicePath = path.join(mixedDir, "voice_merged.aac");
+      const normalizedVoicePath = path.join(mixedDir, "voice_normalized.aac");
 
       app.log.info("Merging audio segments into single track...");
       await concatAudioFiles("", finalInputPaths, mergedVoicePath);
+
+      app.log.info("Applying EBU R128 loudness normalization to the voice track...");
+      await normalizeSpeech(mergedVoicePath, normalizedVoicePath);
 
       // Register voice track asset
       const assetId = crypto.randomUUID();
@@ -661,8 +816,8 @@ async function bootstrap() {
           id: assetId,
           projectId,
           type: "voice",
-          filePath: path.relative(proj.workspacePath, mergedVoicePath),
-          hash: crypto.createHash("md5").update(mergedVoicePath).digest("hex"),
+          filePath: path.relative(proj.workspacePath, normalizedVoicePath),
+          hash: crypto.createHash("md5").update(normalizedVoicePath).digest("hex"),
           duration: currentStartTime,
           createdAt: new Date().toISOString(),
           metadata: JSON.stringify({}),
@@ -697,121 +852,28 @@ async function bootstrap() {
     const { id: projectId } = request.params as { id: string };
 
     try {
+      const result = await enqueueProjectRender(projectId, "preview");
+      return reply.status(result.statusCode).send(result.body);
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message });
+    }
+  });
+
+  // 11.5 POST /projects/:id/render/export (Triggers final Remotion export)
+  app.post("/projects/:id/render/export", async (request, reply) => {
+    const { id: projectId } = request.params as { id: string };
+
+    try {
       const proj = db.select().from(projects).where(eq(projects.id, projectId)).get();
       if (!proj) {
         return reply.status(404).send({ error: "Project not found" });
       }
-
-      const activeScript = db
-        .select()
-        .from(scripts)
-        .where(eq(scripts.projectId, projectId))
-        .orderBy(desc(scripts.version))
-        .get();
-
-      const storyboard = db
-        .select()
-        .from(storyboards)
-        .where(eq(storyboards.projectId, projectId))
-        .orderBy(desc(storyboards.version))
-        .get();
-
-      if (!activeScript || !storyboard) {
-        return reply.status(400).send({ error: "Script and Storyboard must exist before rendering" });
+      if (proj.status !== "qa_passed" && proj.status !== "exported") {
+        return reply.status(400).send({ error: "Final export requires qa_passed status." });
       }
 
-      // Read subtitle JSON if exists
-      let subtitles: any[] = [];
-      try {
-        const subContent = await fs.readFile(path.join(proj.workspacePath, "subtitles", "subtitle.json"), "utf8");
-        subtitles = JSON.parse(subContent);
-      } catch {
-        subtitles = [];
-      }
-
-      // Fetch scenes
-      const scenesList = db
-        .select()
-        .from(storyboardScenes)
-        .where(eq(storyboardScenes.storyboardId, storyboard.id))
-        .orderBy(storyboardScenes.sceneOrder)
-        .all();
-
-      // Resolve voice asset
-      const voiceAsset = db
-        .select()
-        .from(assets)
-        .where(and(eq(assets.projectId, projectId), eq(assets.type, "voice")))
-        .get();
-
-      const voiceAssetPath = voiceAsset ? path.join(proj.workspacePath, voiceAsset.filePath) : "";
-
-      // Resolve optional local BGM asset dynamically
-      const bgmAsset = db
-        .select()
-        .from(assets)
-        .where(and(eq(assets.projectId, projectId), eq(assets.type, "bgm")))
-        .get();
-      const bgmAssetPath = bgmAsset ? path.join(proj.workspacePath, bgmAsset.filePath) : "";
-
-      // Write remotion props file
-      const remotionProps = {
-        voiceAudioPath: voiceAssetPath,
-        bgmAudioPath: bgmAssetPath, // Dynamic local BGM path
-        subtitles,
-        scenes: scenesList.map((s) => ({
-          id: s.id,
-          segmentId: s.segmentId,
-          order: s.sceneOrder,
-          startTime: s.startTime,
-          endTime: s.endTime,
-          visualType: s.visualType,
-          templateId: s.templateId,
-          layoutConfig: JSON.parse(s.layoutConfig || "{}"),
-        })),
-      };
-
-      const propsPath = path.join(proj.workspacePath, "storyboard", "remotion_props.json");
-      await fs.writeFile(propsPath, JSON.stringify(remotionProps, null, 2), "utf8");
-
-      // Setup render jobs
-      const renderId = crypto.randomUUID();
-      const outputVideoPath = path.join(proj.workspacePath, "renders", "preview.mp4");
-      const entryPoint = path.resolve(__dirname, "../../remotion-renderer/src/index.ts");
-
-      db.insert(renderJobs)
-        .values({
-          id: renderId,
-          projectId,
-          status: "queued",
-          renderType: "preview",
-          progress: 0,
-          outputPath: path.relative(proj.workspacePath, outputVideoPath),
-          createdAt: new Date().toISOString(),
-        })
-        .run();
-
-      // Trigger asynchronous rendering
-      app.log.info("Triggering Remotion CLI render asynchronously...");
-      renderRemotionVideo(
-        entryPoint,
-        "ScienceVideo",
-        propsPath,
-        outputVideoPath,
-        (progress: number) => {
-          db.update(renderJobs)
-            .set({ progress, status: progress === 100 ? "completed" : "rendering_video" })
-            .where(eq(renderJobs.id, renderId))
-            .run();
-        }
-      ).catch((err: Error) => {
-          db.update(renderJobs)
-            .set({ status: "failed", errorMessage: err.message })
-            .where(eq(renderJobs.id, renderId))
-            .run();
-      });
-
-      return { renderJobId: renderId, status: "queued" };
+      const result = await enqueueProjectRender(projectId, "export");
+      return reply.status(result.statusCode).send(result.body);
     } catch (err: any) {
       return reply.status(500).send({ error: err.message });
     }
@@ -853,15 +915,57 @@ async function bootstrap() {
         })
         .run();
 
-      // If checks pass, auto promote status to qa_passed
-      if (finalStatus === "pass" && proj.status === "voice_ready") {
+      // Automated checks move the project into manual review, but do not replace human approval.
+      if (finalStatus === "pass") {
         db.update(projects)
-          .set({ status: "qa_passed", updatedAt: new Date().toISOString() })
+          .set({ status: "qa_pending", updatedAt: new Date().toISOString() })
           .where(eq(projects.id, projectId))
           .run();
       }
 
       return { reportId, status: finalStatus, checks };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message });
+    }
+  });
+
+  // 12.5 POST /projects/:id/qa/human-review
+  app.post("/projects/:id/qa/human-review", async (request, reply) => {
+    const { id: projectId } = request.params as { id: string };
+    const body = request.body as { passed: boolean; reviewerNote?: string };
+
+    try {
+      const proj = db.select().from(projects).where(eq(projects.id, projectId)).get();
+      if (!proj) {
+        return reply.status(404).send({ error: "Project not found" });
+      }
+
+      const latestQa = db
+        .select()
+        .from(qaReports)
+        .where(eq(qaReports.projectId, projectId))
+        .orderBy(desc(qaReports.createdAt))
+        .get();
+
+      if (!latestQa || latestQa.finalStatus !== "pass") {
+        return reply.status(400).send({ error: "Automated QA must pass before human review." });
+      }
+
+      const nextStatus: ProjectStatus = body.passed ? "qa_passed" : "qa_pending";
+      db.update(qaReports)
+        .set({
+          reviewerNote: body.reviewerNote || (body.passed ? "Human review passed." : "Human review requested changes."),
+          finalStatus: body.passed ? "pass" : "warning",
+        })
+        .where(eq(qaReports.id, latestQa.id))
+        .run();
+
+      db.update(projects)
+        .set({ status: nextStatus, updatedAt: new Date().toISOString() })
+        .where(eq(projects.id, projectId))
+        .run();
+
+      return { projectId, status: nextStatus };
     } catch (err: any) {
       return reply.status(500).send({ error: err.message });
     }
@@ -888,6 +992,20 @@ async function bootstrap() {
 
       const destFolder = type === "screen_record" ? "screen-records/raw" : `${type}s`;
       const importResult = await importAssetToProject(srcPath, proj.workspacePath, destFolder);
+
+      // Deduplicate asset database records based on file hash
+      const existingAsset = db
+        .select()
+        .from(assets)
+        .where(and(eq(assets.projectId, projectId), eq(assets.hash, importResult.hash)))
+        .get();
+
+      if (existingAsset) {
+        return {
+          ...existingAsset,
+          metadata: JSON.parse(existingAsset.metadata || "{}"),
+        };
+      }
 
       const assetId = crypto.randomUUID();
       const newAsset = {
@@ -1010,6 +1128,60 @@ async function bootstrap() {
     }
   });
 
+  // 17.5 GET /projects/:id/fact-cards - fetch all fact cards for a project
+  app.get("/projects/:id/fact-cards", async (request, reply) => {
+    const { id: projectId } = request.params as { id: string };
+    try {
+      const cards = db
+        .select()
+        .from(factCards)
+        .where(eq(factCards.projectId, projectId))
+        .all();
+      return cards.map((card) => ({
+        ...card,
+        sourceIds: JSON.parse(card.sourceIds || "[]") as string[],
+      }));
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message });
+    }
+  });
+
+  // 17.6 POST /projects/:id/fact-cards - add a fact card with source bindings
+  app.post("/projects/:id/fact-cards", async (request, reply) => {
+    const { id: projectId } = request.params as { id: string };
+    const body = request.body as {
+      claim: string;
+      sourceIds: string[];
+      evidenceType: string;
+      confidence: string;
+      canShowOnVideo?: boolean;
+      displayText?: string;
+    };
+
+    if (!body.claim || !body.sourceIds || body.sourceIds.length === 0) {
+      return reply.status(400).send({ error: "Fact card requires claim and at least one source id." });
+    }
+
+    try {
+      const card = {
+        id: crypto.randomUUID(),
+        projectId,
+        claim: body.claim,
+        sourceIds: JSON.stringify(body.sourceIds),
+        evidenceType: body.evidenceType || "self_test",
+        confidence: body.confidence || "medium",
+        canShowOnVideo: body.canShowOnVideo ?? true,
+        displayText: body.displayText || body.claim,
+        createdAt: new Date().toISOString(),
+      };
+
+      db.insert(factCards).values(card).run();
+      return { ...card, sourceIds: body.sourceIds };
+    } catch (err: any) {
+      return reply.status(500).send({ error: err.message });
+    }
+  });
+
   // 18. POST /projects/:id/publish-package - create a publish package
   app.post("/projects/:id/publish-package", async (request, reply) => {
     const { id: projectId } = request.params as { id: string };
@@ -1017,17 +1189,52 @@ async function bootstrap() {
       platform: string;
       videoPath: string;
       coverPath?: string;
+      coverOptions?: string[];
       titleOptions: string[];
       description?: string;
       tags: string[];
       checklist?: any;
     };
 
-    if (!body.platform || !body.videoPath) {
+    if (!body || !body.platform || !body.videoPath) {
       return reply.status(400).send({ error: "Missing platform or videoPath" });
     }
 
     try {
+      const proj = db.select().from(projects).where(eq(projects.id, projectId)).get();
+      if (!proj) {
+        return reply.status(404).send({ error: "Project not found" });
+      }
+
+      // Resolve absolute paths for video and cover
+      const absVideoPath = path.isAbsolute(body.videoPath) ? body.videoPath : path.join(proj.workspacePath, body.videoPath);
+      const absCoverPath = body.coverPath ? (path.isAbsolute(body.coverPath) ? body.coverPath : path.join(proj.workspacePath, body.coverPath)) : null;
+      const coverOptions = body.coverOptions || (body.coverPath ? [body.coverPath] : []);
+
+      const readiness = validatePublishReadiness({
+        projectStatus: proj.status,
+        titleOptions: body.titleOptions || [],
+        coverOptions,
+        checklist: body.checklist || {},
+      });
+      if (!readiness.passed) {
+        return reply.status(400).send({
+          error: "Publish readiness validation failed.",
+          errors: readiness.errors,
+          warnings: readiness.warnings,
+        });
+      }
+
+      // Run publish-time QA validation gate (ffprobe metadata + file access check)
+      const qaReport = await runPublishQA(absVideoPath, absCoverPath);
+      if (!qaReport.passed) {
+        return reply.status(400).send({
+          error: "Publish QA validation failed.",
+          errors: qaReport.errors,
+          warnings: qaReport.warnings,
+        });
+      }
+
       const packageId = crypto.randomUUID();
       const newPackage = {
         id: packageId,
@@ -1038,15 +1245,15 @@ async function bootstrap() {
         titleOptions: JSON.stringify(body.titleOptions || []),
         description: body.description || null,
         tags: JSON.stringify(body.tags || []),
-        checklistJson: JSON.stringify(body.checklist || {}),
+        checklistJson: JSON.stringify({ ...(body.checklist || {}), coverOptions }),
         exportedAt: new Date().toISOString(),
       };
 
       db.insert(publishPackages).values(newPackage).run();
 
-      // Update project status to finished if appropriate
+      // Update project status to the canonical lifecycle value.
       db.update(projects)
-        .set({ status: "finished", updatedAt: new Date().toISOString() })
+        .set({ status: "published", updatedAt: new Date().toISOString() })
         .where(eq(projects.id, projectId))
         .run();
 

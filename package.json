@@ -8,14 +8,19 @@
     "build": "turbo run build",
     "lint": "turbo run lint",
     "clean": "turbo run clean",
+    "test:unit": "vitest run",
+    "test:e2e": "echo 'No e2e tests configured'",
+    "render:smoke": "node scripts/render-smoke.mjs",
     "db:generate": "pnpm --filter @studio/db db:generate",
     "db:migrate": "pnpm --filter @studio/db db:migrate",
-    "db:studio": "pnpm --filter @studio/db db:studio"
+    "db:studio": "pnpm --filter @studio/db db:studio",
+    "package:dir": "pnpm --filter @studio/desktop build"
   },
   "devDependencies": {
     "@types/node": "^25.9.3",
     "turbo": "^2.0.4",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "vitest": "^1.6.0"
   },
   "packageManager": "pnpm@10.31.0",
   "engines": {

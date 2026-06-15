@@ -11,7 +11,7 @@ const ALLOWED_TRANSITIONS: Record<ProjectStatus, ProjectStatus[]> = {
   assets_pending: ["assets_ready", "storyboard_approved", "archived"],
   assets_ready: ["voice_pending", "assets_pending", "archived"],
   voice_pending: ["voice_ready", "assets_ready", "archived"],
-  voice_ready: ["subtitle_ready", "voice_pending", "archived"],
+  voice_ready: ["subtitle_ready", "qa_pending", "voice_pending", "archived"],
   subtitle_ready: ["render_pending", "voice_ready", "archived"],
   render_pending: ["rendered", "subtitle_ready", "archived"],
   rendered: ["qa_pending", "render_pending", "archived"],
