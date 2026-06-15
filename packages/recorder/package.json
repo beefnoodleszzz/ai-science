@@ -11,7 +11,7 @@
     "@studio/core": "workspace:*"
   },
   "devDependencies": {
-    "electron": "^30.0.9",
+    "electron": "^42.4.0",
     "typescript": "^5.4.5"
   }
 }
