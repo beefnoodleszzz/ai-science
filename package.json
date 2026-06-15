@@ -1,0 +1,30 @@
+{
+  "name": "ai-science-video-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local-first AI science video studio platform",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "clean": "turbo run clean",
+    "db:generate": "pnpm --filter @studio/db db:generate",
+    "db:migrate": "pnpm --filter @studio/db db:migrate",
+    "db:studio": "pnpm --filter @studio/db db:studio"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "turbo": "^2.0.4",
+    "typescript": "^5.4.5"
+  },
+  "packageManager": "pnpm@10.31.0",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "electron"
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+# Dependency directories
+node_modules/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Build outputs
+dist/
+dist-electron/
+dist-ssr/
+*.tsbuildinfo
+
+# Turborepo cache
+.turbo/
+
+# SQLite databases
+*.db
+*.db-journal
+*.db-wal
+workspace/*.db
+
+# Generated video / audio assets in workspace
+workspace/projects/
+workspace/renders/
+workspace/audio/
+workspace/subtitles/
+workspace/studio.db
+
+# Local env files
+.env
+.env.local
+.env.*.local
+.npmrc

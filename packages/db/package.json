@@ -1,0 +1,22 @@
+{
+  "name": "@studio/db",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc -w",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate"
+  },
+  "dependencies": {
+    "@studio/core": "workspace:*",
+    "better-sqlite3": "^11.3.0",
+    "drizzle-orm": "^0.31.2"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.10",
+    "drizzle-kit": "^0.22.0",
+    "typescript": "^5.4.5"
+  }
+}
