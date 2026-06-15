@@ -3,7 +3,9 @@
   "compilerOptions": {
     "outDir": "./dist-electron",
     "rootDir": "./src",
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "module": "CommonJS",
+    "moduleResolution": "Node"
   },
   "include": ["src/**/*"]
 }

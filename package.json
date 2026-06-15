@@ -4,7 +4,9 @@
   "private": true,
   "description": "Local-first AI science video studio platform",
   "scripts": {
-    "dev": "turbo run dev",
+    "dev": "pnpm --filter @studio/desktop dev",
+    "dev:api": "pnpm --filter @studio/local-api dev",
+    "dev:desktop": "pnpm --filter @studio/desktop dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
     "clean": "turbo run clean",
