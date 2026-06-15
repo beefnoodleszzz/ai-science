@@ -87,4 +87,38 @@ export function compressVideo(
     });
   });
 }
+
+export function extractCoverFrame(
+  ffmpegPath: string,
+  inputPath: string,
+  outputPath: string,
+  timestamp = "00:00:01"
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const bin = ffmpegPath || "ffmpeg";
+    const args = [
+      "-y",
+      "-ss", timestamp,
+      "-i", inputPath,
+      "-frames:v", "1",
+      "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2",
+      outputPath,
+    ];
+
+    const proc = spawn(bin, args);
+    let stderr = "";
+    proc.stderr.on("data", (data) => {
+      stderr += data.toString();
+    });
+
+    proc.on("close", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`FFmpeg cover extraction failed with code ${code}. Stderr: ${stderr}`));
+      }
+    });
+  });
+}
 export * from "./render-queue";
+export * from "./props";

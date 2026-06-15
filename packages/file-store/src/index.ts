@@ -86,3 +86,5 @@ export async function importAssetToProject(
     hash,
   };
 }
+
+export * from "./publish-assets";

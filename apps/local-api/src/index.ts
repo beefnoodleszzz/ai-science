@@ -5,7 +5,7 @@ import * as fs from "fs/promises";
 import * as crypto from "crypto";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { getDb, projects, scripts, scriptSegments, assets, storyboards, storyboardScenes, renderJobs, qaReports, sources, factCards, publishPackages, costLogs } from "@studio/db";
-import { createProjectWorkspace, importAssetToProject } from "@studio/file-store";
+import { createProjectWorkspace, createPublishAssetFiles, importAssetToProject } from "@studio/file-store";
 import { canTransition } from "@studio/core";
 import type { ProjectStatus, ContentType, PlatformTarget } from "@studio/core";
 import { eq, desc, and } from "drizzle-orm";
@@ -16,7 +16,7 @@ import { generateScript, generateStoryboard } from "@studio/content-engine";
 import { splitTextToCues, generateSrt, generateAss } from "@studio/subtitle";
 import { generateTTSForSegments, concatAudioFiles, getAudioDuration, normalizeSpeech } from "@studio/audio";
 import { runAutoQA, runPublishQA, validatePublishReadiness } from "@studio/qa";
-import { renderRemotionVideo, renderQueue } from "@studio/render-core";
+import { extractCoverFrame, renderRemotionVideo, renderQueue, resolveSceneAssetPaths } from "@studio/render-core";
 
 const PORT = 3001;
 const WORKSPACE_ROOT = path.resolve(__dirname, "../../../workspace");
@@ -89,6 +89,13 @@ async function enqueueProjectRender(projectId: string, kind: RenderKind) {
     .orderBy(storyboardScenes.sceneOrder)
     .all();
 
+  const projectAssets = db
+    .select()
+    .from(assets)
+    .where(eq(assets.projectId, projectId))
+    .all();
+  const scenesWithAssetPaths = resolveSceneAssetPaths(proj.workspacePath, scenesList, projectAssets);
+
   const voiceAsset = db
     .select()
     .from(assets)
@@ -108,7 +115,7 @@ async function enqueueProjectRender(projectId: string, kind: RenderKind) {
     voiceAudioPath: voiceAssetPath,
     bgmAudioPath: bgmAssetPath,
     subtitles,
-    scenes: scenesList.map((s) => ({
+    scenes: scenesWithAssetPaths.map((s) => ({
       id: s.id,
       segmentId: s.segmentId,
       order: s.sceneOrder,
@@ -116,6 +123,7 @@ async function enqueueProjectRender(projectId: string, kind: RenderKind) {
       endTime: s.endTime,
       visualType: s.visualType,
       templateId: s.templateId,
+      assetPath: s.assetPath,
       layoutConfig: JSON.parse(s.layoutConfig || "{}"),
     })),
   };
@@ -167,6 +175,13 @@ async function enqueueProjectRender(projectId: string, kind: RenderKind) {
             .run();
         }
       );
+
+      if (kind === "export") {
+        const coversDir = path.join(proj.workspacePath, "covers");
+        await fs.mkdir(coversDir, { recursive: true });
+        await extractCoverFrame("", outputVideoPath, path.join(coversDir, "cover-a.png"), "00:00:01");
+        await extractCoverFrame("", outputVideoPath, path.join(coversDir, "cover-b.png"), "00:00:03");
+      }
 
       db.update(projects)
         .set({ status: kind === "export" ? "exported" : "rendered", updatedAt: new Date().toISOString() })
@@ -1235,6 +1250,15 @@ async function bootstrap() {
         });
       }
 
+      const publishFiles = await createPublishAssetFiles(proj.workspacePath, {
+        titleOptions: body.titleOptions || [],
+        description: body.description || "",
+        tags: body.tags || [],
+        checklist: body.checklist || {},
+        videoPath: body.videoPath,
+        coverPath: body.coverPath || null,
+      });
+
       const packageId = crypto.randomUUID();
       const newPackage = {
         id: packageId,
@@ -1245,7 +1269,7 @@ async function bootstrap() {
         titleOptions: JSON.stringify(body.titleOptions || []),
         description: body.description || null,
         tags: JSON.stringify(body.tags || []),
-        checklistJson: JSON.stringify({ ...(body.checklist || {}), coverOptions }),
+        checklistJson: JSON.stringify({ ...(body.checklist || {}), coverOptions, publishFiles }),
         exportedAt: new Date().toISOString(),
       };
 
@@ -1261,7 +1285,7 @@ async function bootstrap() {
         ...newPackage,
         titleOptions: body.titleOptions || [],
         tags: body.tags || [],
-        checklistJson: body.checklist || {},
+        checklistJson: { ...(body.checklist || {}), coverOptions, publishFiles },
       };
     } catch (err: any) {
       return reply.status(500).send({ error: err.message });
