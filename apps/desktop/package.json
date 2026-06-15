@@ -23,6 +23,6 @@
     "concurrently": "^10.0.3",
     "electron": "^30.0.9",
     "typescript": "^5.4.5",
-    "vite": "^5.2.11"
+    "vite": "^8.0.16"
   }
 }
