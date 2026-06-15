@@ -17,6 +17,7 @@ import { splitTextToCues, generateSrt, generateAss } from "@studio/subtitle";
 import { generateTTSForSegments, concatAudioFiles, getAudioDuration, normalizeSpeech } from "@studio/audio";
 import { runAutoQA, runPublishQA, validatePublishReadiness } from "@studio/qa";
 import { extractCoverFrame, renderRemotionVideo, renderQueue, resolveSceneAssetPaths } from "@studio/render-core";
+import { assertPublishable, probeMedia } from "@studio/media";
 
 const PORT = 3001;
 const WORKSPACE_ROOT = path.resolve(__dirname, "../../../workspace");
@@ -177,6 +178,7 @@ async function enqueueProjectRender(projectId: string, kind: RenderKind) {
       );
 
       if (kind === "export") {
+        assertPublishable(await probeMedia(outputVideoPath));
         const coversDir = path.join(proj.workspacePath, "covers");
         await fs.mkdir(coversDir, { recursive: true });
         await extractCoverFrame("", outputVideoPath, path.join(coversDir, "cover-a.png"), "00:00:01");

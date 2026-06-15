@@ -87,12 +87,12 @@ describe("QA requirement gates", () => {
     });
 
     expect(result.passed).toBe(false);
-    expect(result.errors).toContain("项目必须先通过人工审核，状态应为 qa_passed 或 exported。");
+    expect(result.errors).toContain("项目必须先完成 final.mp4 导出，状态应为 exported。");
   });
 
   it("requires two title options and two cover options before publishing", () => {
     const result = validatePublishReadiness({
-      projectStatus: "qa_passed",
+      projectStatus: "exported",
       titleOptions: ["标题 A"],
       coverOptions: ["covers/cover-a.png"],
       checklist: { humanReviewPassed: true },

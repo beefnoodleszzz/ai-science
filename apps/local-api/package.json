@@ -17,6 +17,7 @@
     "@studio/content-engine": "workspace:*",
     "@studio/subtitle": "workspace:*",
     "@studio/audio": "workspace:*",
+    "@studio/media": "workspace:*",
     "@studio/qa": "workspace:*",
     "@studio/render-core": "workspace:*",
     "drizzle-orm": "^0.31.2",

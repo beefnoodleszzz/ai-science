@@ -431,6 +431,32 @@ export default function App() {
     }
   };
 
+  const handleHumanReview = async (passed: boolean) => {
+    if (!selectedProject) return;
+    setLoadingAction("human_review");
+    try {
+      const res = await fetch(`${API_URL}/projects/${selectedProject.id}/qa/human-review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          passed,
+          reviewerNote: passed ? "人工审核通过，可以进入 final.mp4 导出。" : "人工审核未通过，需要回到前序步骤修改。",
+        }),
+      });
+      if (res.ok) {
+        loadProjectDetails(selectedProject.id);
+        fetchProjects();
+      } else {
+        const errData = await res.json();
+        alert(`人工审核失败: ${errData.error}`);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
   // Render Video Preview
   const handleTriggerRender = async () => {
     if (!selectedProject) return;
@@ -442,6 +468,28 @@ export default function App() {
       });
       if (res.ok) {
         loadProjectDetails(selectedProject.id);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingAction(null);
+    }
+  };
+
+  const handleTriggerFinalExport = async () => {
+    if (!selectedProject) return;
+    setLoadingAction("export_final");
+    try {
+      const res = await fetch(`${API_URL}/projects/${selectedProject.id}/render/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" }
+      });
+      if (res.ok) {
+        loadProjectDetails(selectedProject.id);
+        fetchProjects();
+      } else {
+        const errData = await res.json();
+        alert(`final.mp4 导出失败: ${errData.error}`);
       }
     } catch (err) {
       console.error(err);
@@ -564,9 +612,7 @@ export default function App() {
     if (!selectedProject) return;
     setLoadingAction("create_publish_package");
 
-    const completedRender =
-      projectRenders.find(r => r.status === "completed" && r.renderType === "export") ||
-      projectRenders.find(r => r.status === "completed" && r.renderType === "preview");
+    const completedRender = projectRenders.find(r => r.status === "completed" && r.renderType === "export");
     const videoPath = completedRender?.outputPath || `renders/final.mp4`;
 
     try {
@@ -579,7 +625,7 @@ export default function App() {
         body: JSON.stringify({
           platform: publishPlatform,
           videoPath,
-          coverPath: "renders/cover.jpg",
+          coverPath: "covers/cover-a.png",
           coverOptions: ["covers/cover-a.png", "covers/cover-b.png"],
           titleOptions,
           description: publishDescription,
@@ -1171,6 +1217,20 @@ export default function App() {
                         >
                           {loadingAction === "run_qa" ? "自动核实中..." : "🛡️ 启动自动化 QA 合规审计"}
                         </button>
+                        <button
+                          className="btn btn-secondary"
+                          disabled={loadingAction === "human_review" || !projectQAs.some((qa) => qa.finalStatus === "pass")}
+                          onClick={() => handleHumanReview(true)}
+                        >
+                          人工审核通过
+                        </button>
+                        <button
+                          className="btn btn-danger"
+                          disabled={loadingAction === "human_review" || projectQAs.length === 0}
+                          onClick={() => handleHumanReview(false)}
+                        >
+                          退回修改
+                        </button>
                       </div>
 
                       {projectQAs.length > 0 ? (
@@ -1238,10 +1298,18 @@ export default function App() {
                         
                         <button
                           className="btn btn-primary"
-                          disabled={loadingAction === "render_video" || (selectedProject.status !== "voice_ready" && selectedProject.status !== "qa_passed" && selectedProject.status !== "rendered" && selectedProject.status !== "finished")}
+                          disabled={loadingAction === "render_video" || (selectedProject.status !== "voice_ready" && selectedProject.status !== "qa_passed" && selectedProject.status !== "rendered" && selectedProject.status !== "exported")}
                           onClick={handleTriggerRender}
                         >
                           🎬 2. 启动 Remotion 渲染预览 (preview.mp4)
+                        </button>
+                        <button
+                          className="btn btn-secondary"
+                          disabled={loadingAction === "export_final" || selectedProject.status !== "qa_passed"}
+                          onClick={handleTriggerFinalExport}
+                          style={{ border: "1px solid rgba(16,185,129,0.35)", color: "var(--color-primary)" }}
+                        >
+                          3. 导出 final.mp4 + cover.png
                         </button>
                       </div>
 
@@ -1314,7 +1382,7 @@ export default function App() {
                                 disabled
                                 className="form-input"
                                 style={{ opacity: 0.6 }}
-                                value={projectRenders.find(r => r.status === "completed" && r.renderType === "preview")?.outputPath || "renders/preview.mp4 (请先渲染视频)"}
+                                value={projectRenders.find(r => r.status === "completed" && r.renderType === "export")?.outputPath || "renders/final.mp4 (请先导出 final)"}
                               />
                             </div>
                           </div>
@@ -1414,11 +1482,11 @@ export default function App() {
                             type="submit"
                             className="btn btn-primary"
                             style={{ width: "100%", marginTop: "4px" }}
-                            disabled={loadingAction === "create_publish_package" || !projectRenders.some(r => r.status === "completed")}
+                            disabled={loadingAction === "create_publish_package" || !projectRenders.some(r => r.status === "completed" && r.renderType === "export")}
                           >
-                            {projectRenders.some(r => r.status === "completed") 
+                            {projectRenders.some(r => r.status === "completed" && r.renderType === "export") 
                               ? "打包并导出资产" 
-                              : "请先去 渲染与配音 标签下完成视频编译渲染"}
+                              : "请先去 渲染与配音 标签下导出 final.mp4"}
                           </button>
                         </div>
                       </form>

@@ -223,8 +223,8 @@ export function validatePublishReadiness(input: PublishReadinessInput): PublishR
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  if (input.projectStatus !== "qa_passed" && input.projectStatus !== "exported") {
-    errors.push("项目必须先通过人工审核，状态应为 qa_passed 或 exported。");
+  if (input.projectStatus !== "exported") {
+    errors.push("项目必须先完成 final.mp4 导出，状态应为 exported。");
   }
 
   if (!input.checklist?.humanReviewPassed) {
